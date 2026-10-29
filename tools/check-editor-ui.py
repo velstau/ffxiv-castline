@@ -1,4 +1,4 @@
-# タイムラインの編集画面（editor.html、開発用）のブラウザ試験。保存のファイル選択は偽の窓に差し替え、書いた XML を受け取って確かめる。
+# タイムラインの編集画面（editor.html、開発用）のブラウザ試験。保存のフォルダ・ファイルの選択は偽の窓に差し替え、書いた XML を受け取って確かめる。
 # 使い方: python3 tools/check-editor-ui.py [サイトの URL]
 import sys
 import xml.etree.ElementTree as ET
@@ -7,12 +7,21 @@ from playwright.sync_api import sync_playwright
 
 base = (sys.argv[1] if len(sys.argv) > 1 else 'https://192.168.11.100:8011/ff14tools/castline/').rstrip('/') + '/'
 FILE = 'aac-cruiserweight-m1-savage.xml'
+# 偽の timelines フォルダ（サーバーの写しを読んで持つ。元のファイルに書いた中身は __saved、別のファイルは __other）
 FAKE_SAVE = '''
-window.__saved = [];
-window.showSaveFilePicker = async (opts) => ({ name: opts.suggestedName, createWritable: async () => {
-    let buf = ''; return { write: async (s) => { buf += s; }, close: async () => { window.__saved.push(buf); } };
-} });
-'''
+window.__saved = []; window.__other = []; window.__disk = {};
+const granted = async () => 'granted';
+const writable = (done) => async () => { let buf = ''; return { write: async (s) => { buf += s; }, close: async () => done(buf) }; };
+const fakeFile = (name) => ({ name, kind: 'file', queryPermission: granted, requestPermission: granted,
+    getFile: async () => ({ text: async () => window.__disk[name] }),
+    createWritable: writable((buf) => { window.__disk[name] = buf; window.__saved.push(buf); }) });
+window.showDirectoryPicker = async () => {
+    for (const f of ['index.xml', '%s']) { window.__disk[f] = await fetch('timelines/' + f, { cache: 'no-store' }).then((r) => r.text()); }
+    return { name: 'timelines', kind: 'directory', queryPermission: granted, requestPermission: granted,
+        getFileHandle: async (n) => { if (!(n in window.__disk)) { throw new DOMException('missing', 'NotFoundError'); } return fakeFile(n); } };
+};
+window.showSaveFilePicker = async (opts) => ({ name: 'other-' + opts.suggestedName, createWritable: writable((buf) => window.__other.push(buf)) });
+''' % FILE
 
 with sync_playwright() as p:
     # 開発以外のホスト名では動かないこと（同じサーバーを別の名前で開く）
@@ -28,7 +37,13 @@ with sync_playwright() as p:
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.add_init_script(FAKE_SAVE)
-    page.on('dialog', lambda d: d.accept())
+    dialogs = []
+
+    def on_dialog(d):
+        dialogs.append(d.message)
+        # 元のファイルがほかで変わっていたときの確認だけ断る
+        d.dismiss() if 'ほかで変わっています' in d.message else d.accept()
+    page.on('dialog', on_dialog)
     page.goto(base + 'editor.html')
     page.wait_for_function('document.querySelectorAll("#ed-source option").length > 1')
     original = page.evaluate('(f) => fetch("timelines/" + f, {cache: "no-store"}).then((r) => r.text())', FILE)
@@ -41,10 +56,14 @@ with sync_playwright() as p:
     n = rows.count()
     first_t = rows.nth(0).locator('[data-col="t"]').input_value()
 
-    # 何も変えずに保存すると元と同じ文字
+    assert 'サーバーの元のファイル' in page.locator('#ed-current').inner_text()
+    assert page.locator('#ed-dir-field').is_visible()
+
+    # 何も変えずに元のファイルに保存すると元と同じ文字（初回は timelines フォルダを指定する）
     page.keyboard.press('Control+s')
     page.wait_for_function('window.__saved.length === 1')
     assert page.evaluate('window.__saved[0]') == original, '変えずに保存した XML が元と違う'
+    assert '指定済み' in page.locator('#ed-dir').inner_text()
 
     # 1 行目の text を直し、t は欄を離れると 1 桁にそろう
     rows.nth(0).locator('[data-col="text"]').fill('試験の表示')
@@ -104,6 +123,13 @@ with sync_playwright() as p:
     assert 'ほかのフェーズで使っています' in page.locator('#ed-row-status').inner_text()
     assert page.locator('#ed-phase-id').input_value() != second_id
 
+    # 別のファイルに保存しても、元のファイルへの変更ありは残る
+    page.locator('#ed-save-as').click()
+    page.wait_for_function('window.__other.length === 1')
+    assert '別のファイル other-' in page.locator('#ed-file-status').inner_text()
+    assert '保存していない変更あり' in page.locator('#ed-current').inner_text()
+    assert page.evaluate('window.__saved.length') == 1
+
     # 入力中のフェーズ名も Ctrl+S で保存される
     page.locator('#ed-phase-name').fill('試験の前半')
     page.keyboard.press('Control+s')
@@ -121,6 +147,14 @@ with sync_playwright() as p:
     assert p1.findall('next')[-1].get('to') == new_phase.get('id') and p1.findall('next')[-1].get('cast') == '試験の技'
     assert '<entry t="7.0" text="試験の表示" castname=' in saved  # 属性の順
     assert '保存していない変更あり' not in page.locator('#ed-current').inner_text()
+    assert page.evaluate('window.__other.length') == 1
+
+    # 元のファイルが開いた後にほかで変わっていたら、確かめてから書く（断れば書かない）
+    page.evaluate('(f) => { window.__disk[f] = window.__disk[f].replace("<title>", "<title>外で直した"); }', FILE)
+    rows.nth(0).locator('[data-col="text"]').fill('もう一度')
+    page.locator('#ed-save').click()
+    page.wait_for_function('document.getElementById("ed-file-status").textContent.includes("保存をやめました")')
+    assert page.evaluate('window.__saved.length') == 2
 
     # 狭い画面でもページ全体は横にはみ出さない（表は枠の中でスクロール）
     page.set_viewport_size({'width': 390, 'height': 844})

@@ -9,6 +9,8 @@ import { GIMMICK_ICONS, gimmickIcon } from './gimmick-icons.js';
 const DEV_HOSTS = new Set(['192.168.11.100', 'localhost', '127.0.0.1']);
 const TIMELINE_SITE = new URL('../timelines/', import.meta.url).href;
 const STORE_CLIPBOARD = 'castline.editor.clipboard'; // コピーした行（[attrs]）。ほかのファイル・タブにも貼れるように
+const IDB_NAME = 'castline-editor'; // サーバーの timelines フォルダ（共有フォルダ）の File System Access のハンドルを覚える
+const XML_TYPES = [{ description: 'タイムライン（XML）', accept: { 'application/xml': ['.xml'] } }];
 const HISTORY_MAX = 200;
 const ENTRY_COLS = ['t', 'text', 'castname', 'duration', 'sync', 'tts', 'window', 'gimmick_icon', 'skills_icon'];
 const NEXT_COLS = ['to', 'cast', 'at', 'from', 'until', 'hp', 'time', 'hp-lost'];
@@ -19,8 +21,9 @@ const $ = (id) => document.getElementById(id);
 const state = {
     model: null,
     phaseIndex: 0,
-    source: null, // { name, handle? }
-    savedXml: '',
+    source: null, // 元の場所 { kind: 'site'|'file'|'local'|'upload', name, handle? }。「元のファイルに保存」の書き先
+    savedXml: '', // 元の場所に最後に保存した（開いた）形。変更ありの判定に使う
+    diskText: '', // 元の場所から読んだ・書いた文字そのもの。保存の前に元のファイルがほかで変わっていないかを見る
     selected: new Set(), // 行の key
     anchor: null, // Shift で範囲を選ぶときの起点の key
     history: [],
@@ -156,7 +159,7 @@ async function openSource() {
             const text = await res.text();
             // 待つ間に別のものを開き始めた・いまの文書を直したときは、黙って置き換えない
             if (token === opening && confirmDiscard()) {
-                openXml(text, { name });
+                openXml(text, { kind: 'site', name });
             }
         } catch (e) {
             setStatus('ed-file-status', `${name} を読めません: ${e.message}`, 'ng');
@@ -164,7 +167,7 @@ async function openSource() {
     } else {
         const item = load(STORE_LOCAL, []).find((t) => t.name === name);
         if (item) {
-            openXml(item.xml, { name });
+            openXml(item.xml, { kind: 'local', name });
         }
     }
 }
@@ -180,14 +183,14 @@ async function openFile() {
     const token = ++opening;
     let handle;
     try {
-        [handle] = await window.showOpenFilePicker({ id: 'castline-timelines', types: [{ description: 'タイムライン（XML）', accept: { 'application/xml': ['.xml'] } }] });
+        [handle] = await window.showOpenFilePicker({ id: 'castline-timelines', types: XML_TYPES });
     } catch {
         return; // 選ぶのをやめた
     }
     const file = await handle.getFile();
     const text = await file.text();
     if (token === opening && confirmDiscard()) {
-        openXml(text, { name: file.name, handle });
+        openXml(text, { kind: 'file', name: file.name, handle });
     }
 }
 
@@ -202,6 +205,7 @@ function openXml(text, source) {
     }
     state.model = withKeys(model);
     state.source = source;
+    state.diskText = text;
     state.doc++;
     state.phaseIndex = 0;
     state.selected.clear();
@@ -225,6 +229,9 @@ function openXml(text, source) {
 }
 
 // ── 保存 ──
+// 保存先は 2 つから選ぶ（2026-10-29 のユーザーの要望）: 「元のファイル」＝開いた場所（配信の一覧ならサーバーの public/timelines/ の同じファイル、
+// ファイルから開いたならそのファイル、手元のファイルならこのブラウザ）、「別のファイル」＝毎回選ぶ。
+// サーバーへは PHP などで書かず、共有フォルダの public/timelines/ を File System Access API で書く（nginx の設定は本番と共用で、Castline は静的のため）
 function isDirty() {
     return Boolean(state.model) && xmlOf() !== state.savedXml;
 }
@@ -237,60 +244,169 @@ async function writeTo(handle, xml) {
     await writable.write(xml);
     await writable.close();
 }
-async function saveFile() {
-    if (!state.model || !confirmErrors()) {
-        return;
+const fsaSupported = () => Boolean(window.showDirectoryPicker && window.showSaveFilePicker);
+
+// IndexedDB（File System Access のハンドルはここにだけ覚えられる）。覚えられなくても、そのたびに選べば使える
+function idb(mode, fn) {
+    return new Promise((resolve) => {
+        try {
+            const req = indexedDB.open(IDB_NAME, 1);
+            req.onupgradeneeded = () => req.result.createObjectStore('handles');
+            req.onerror = () => resolve(undefined);
+            req.onsuccess = () => {
+                try {
+                    const tx = req.result.transaction('handles', mode);
+                    const r = fn(tx.objectStore('handles'));
+                    tx.oncomplete = () => resolve(r?.result);
+                    tx.onerror = () => resolve(undefined);
+                } catch {
+                    resolve(undefined);
+                }
+            };
+        } catch {
+            resolve(undefined);
+        }
+    });
+}
+let timelinesDir = null; // サーバーの public/timelines/（共有フォルダ）
+
+/** timelines フォルダを選ぶ。サイトの index.xml と同じ中身かで、サーバーのフォルダかを確かめる */
+async function pickTimelinesDir() {
+    let dir;
+    try {
+        dir = await window.showDirectoryPicker({ id: 'castline-timelines', mode: 'readwrite' });
+    } catch {
+        return null; // 選ぶのをやめた
     }
-    if (!state.source.handle) {
-        await saveAs(true);
+    let local = '';
+    try {
+        local = await (await (await dir.getFileHandle('index.xml')).getFile()).text();
+    } catch {
+        setStatus('ed-file-status', `「${dir.name}」に index.xml がありません。共有フォルダの castline/public/timelines を選んでください。`, 'ng');
+        return null;
+    }
+    const site = await fetch(`${TIMELINE_SITE}index.xml`, { cache: 'no-store' }).then((r) => r.text()).catch(() => '');
+    if (local !== site && !confirm(`「${dir.name}」の index.xml がサイトのものと違います。サーバーの public/timelines ではなく、別の場所の写しかもしれません。このフォルダに保存しますか？`)) {
+        return null;
+    }
+    timelinesDir = dir;
+    await idb('readwrite', (store) => store.put(dir, 'timelines'));
+    renderDir();
+    return dir;
+}
+/** 覚えた timelines フォルダを、書ける状態で返す（ブラウザを開き直すと、もう一度許可を求められる）。無ければ選ばせる */
+async function writableTimelinesDir() {
+    const dir = timelinesDir ?? await idb('readonly', (store) => store.get('timelines'));
+    if (dir) {
+        try {
+            if (await dir.queryPermission({ mode: 'readwrite' }) === 'granted' || await dir.requestPermission({ mode: 'readwrite' }) === 'granted') {
+                timelinesDir = dir;
+                renderDir();
+                return dir;
+            }
+        } catch { /* 覚えたハンドルが使えない（フォルダが無い等）→ 選び直す */ }
+    }
+    // 確認の窓は挟まない（フォルダを選ぶ窓はクリックの直後にしか開けず、確認を読む間に開けなくなる）
+    setStatus('ed-file-status', 'サーバーの timelines フォルダを選んでください（共有フォルダの …/ff14tools/castline/public/timelines）。', 'warn');
+    return pickTimelinesDir();
+}
+function renderDir() {
+    $('ed-dir').textContent = timelinesDir ? `指定済み（${timelinesDir.name}）` : '未指定（最初の保存のときに選びます）';
+}
+
+/** 元のファイルの、いまの文字と書き先 */
+async function originTarget() {
+    const { kind, name, handle } = state.source;
+    if (kind === 'local') {
+        return { read: async () => load(STORE_LOCAL, []).find((t) => t.name === name)?.xml ?? '', write: async (xml) => {
+            const list = load(STORE_LOCAL, []);
+            const item = list.find((t) => t.name === name);
+            item ? (item.xml = xml) : list.push({ name, xml });
+            if (!save(STORE_LOCAL, list)) {
+                throw new Error('このブラウザの保存領域に書けません');
+            }
+        } };
+    }
+    if (!fsaSupported() || kind === 'upload') {
+        throw new Error('このブラウザでは元のファイルに直接書けません（開発の https のページを Chrome で開いてください）。「別のファイルに保存」でダウンロードできます');
+    }
+    let fileHandle = handle;
+    if (kind === 'site') {
+        const dir = await writableTimelinesDir();
+        if (!dir) {
+            return null;
+        }
+        // 配信の一覧から開いたファイルなので、無ければ作らない（違うフォルダを選んだときに新しいファイルを作らないように）
+        fileHandle = await dir.getFileHandle(name).catch(() => {
+            throw new Error(`「${dir.name}」に ${name} がありません。timelines フォルダを指定し直してください`);
+        });
+    } else if (await fileHandle.queryPermission({ mode: 'readwrite' }) !== 'granted' && await fileHandle.requestPermission({ mode: 'readwrite' }) !== 'granted') {
+        throw new Error('ファイルに書く許可がありません');
+    }
+    return { read: async () => (await fileHandle.getFile()).text(), write: (xml) => writeTo(fileHandle, xml) };
+}
+
+const originLabel = (source) => ({
+    site: `サーバーの元のファイル（public/timelines/${source.name}）`,
+    file: `開いたファイル（${source.name}）`,
+    local: `このブラウザの手元のファイル（${source.name}）`,
+    upload: `${source.name}（このブラウザでは元のファイルに書けません）`,
+}[source.kind]);
+
+async function saveOrigin() {
+    if (!state.model || !confirmErrors()) {
         return;
     }
     const xml = xmlOf();
     const { doc, source } = state;
     try {
-        await writeTo(source.handle, xml);
+        const target = await originTarget();
+        if (!target) {
+            return;
+        }
+        // 開いた後に、ほかで直されていないか（エディタで直した・別のタブで保存した）
+        const now = await target.read();
+        if (now !== state.diskText && now !== xml && !confirm(`${originLabel(source)}は、開いた後にほかで変わっています。この画面の内容で上書きしますか？`)) {
+            setStatus('ed-file-status', '保存をやめました。', 'warn');
+            return;
+        }
+        await target.write(xml);
+        // 待つ間に別の文書を開いていたら、その文書を保存済みにしない
         if (doc === state.doc) {
             state.savedXml = xml;
+            state.diskText = xml;
         }
-        setStatus('ed-file-status', `${source.name} に保存しました。`, 'ok');
+        setStatus('ed-file-status', `${originLabel(source)}に保存しました。`, 'ok');
     } catch (e) {
         setStatus('ed-file-status', `保存できません: ${e.message}`, 'ng');
     }
     refresh();
 }
-async function saveAs(checked = false) {
-    if (!state.model || (!checked && !confirmErrors())) {
+
+/** 別のファイルに保存する。元のファイルは変えないので、「保存していない変更あり」はそのまま */
+async function saveOther() {
+    if (!state.model || !confirmErrors()) {
         return;
     }
     const xml = xmlOf();
+    const name = state.source.name;
     if (!window.showSaveFilePicker) {
-        download(xml, state.source.name);
-        state.savedXml = xml;
-        setStatus('ed-file-status', `${state.source.name} をダウンロードしました（このブラウザでは元のファイルに直接書けません）。`, 'ok');
-        refresh();
+        download(xml, name);
+        setStatus('ed-file-status', `${name} をダウンロードしました。`, 'ok');
         return;
     }
-    const doc = state.doc;
     let handle;
     try {
-        handle = await window.showSaveFilePicker({ id: 'castline-timelines', suggestedName: state.source.name, types: [{ description: 'タイムライン（XML）', accept: { 'application/xml': ['.xml'] } }] });
+        handle = await window.showSaveFilePicker({ id: 'castline-other', suggestedName: name, types: XML_TYPES });
     } catch {
         return;
     }
     try {
         await writeTo(handle, xml);
-        // 待つ間に別の文書を開いていたら、その文書の保存先にしない（次の上書き保存で別の中身を書かないように）
-        if (doc !== state.doc) {
-            setStatus('ed-file-status', `${handle.name} に保存しました。`, 'ok');
-            return;
-        }
-        state.source = { name: handle.name, handle };
-        state.savedXml = xml;
-        setStatus('ed-file-status', `${handle.name} に保存しました。次からの「上書き保存」もこのファイルに書きます。`, 'ok');
+        setStatus('ed-file-status', `別のファイル ${handle.name} に保存しました（元のファイルはそのまま）。`, 'ok');
     } catch (e) {
         setStatus('ed-file-status', `保存できません: ${e.message}`, 'ng');
     }
-    refresh();
 }
 function download(xml, name) {
     const url = URL.createObjectURL(new Blob([xml], { type: 'application/xml' }));
@@ -464,10 +580,11 @@ let checkTimer = 0;
 function refresh() {
     const dirty = isDirty();
     const name = state.source?.name ?? '';
-    $('ed-current').replaceChildren(document.createTextNode(`${name}${state.source?.handle ? '（ファイルに直接保存）' : '（保存は名前を付けて）'}`));
+    $('ed-current').replaceChildren(document.createTextNode(state.source ? originLabel(state.source) : ''));
     if (dirty) {
-        $('ed-current').append(Object.assign(document.createElement('span'), { className: 'ed-dirty ms-2', textContent: '● 保存していない変更あり' }));
+        $('ed-current').append(Object.assign(document.createElement('span'), { className: 'ed-dirty ms-2', textContent: '● 元のファイルに保存していない変更あり' }));
     }
+    $('ed-dir-field').hidden = state.source?.kind !== 'site';
     document.title = `${dirty ? '● ' : ''}${name} — Castline タイムラインの編集（開発用）`;
     for (const id of ['ed-save', 'ed-save-as', 'ed-use-local', 'ed-copy-xml']) {
         $(id).disabled = !state.model;
@@ -792,7 +909,7 @@ function bindKeys() {
             ev.preventDefault();
             // 入力中の欄を確定してから保存する（フェーズの id・name は change で反映するため）
             document.activeElement?.blur?.();
-            ev.shiftKey ? saveAs() : saveFile();
+            ev.shiftKey ? saveOther() : saveOrigin();
             return;
         }
         // 文字の入力欄の中では、ブラウザの元に戻す・コピーなどをそのまま使う
@@ -836,12 +953,21 @@ function init() {
     $('ed-file-input').addEventListener('change', async (ev) => {
         const file = ev.target.files[0];
         if (file) {
-            openXml(await file.text(), { name: file.name });
+            openXml(await file.text(), { kind: 'upload', name: file.name }); // 元のファイルには書けない（ハンドルが無い）
         }
         ev.target.value = '';
     });
-    $('ed-save').addEventListener('click', saveFile);
-    $('ed-save-as').addEventListener('click', () => saveAs());
+    $('ed-save').addEventListener('click', saveOrigin);
+    $('ed-save-as').addEventListener('click', saveOther);
+    $('ed-dir-pick').addEventListener('click', pickTimelinesDir);
+    if (window.showDirectoryPicker) {
+        idb('readonly', (store) => store.get('timelines')).then((dir) => {
+            timelinesDir = timelinesDir ?? dir ?? null;
+            renderDir();
+        });
+    } else {
+        $('ed-dir-pick').disabled = true;
+    }
     $('ed-use-local').addEventListener('click', useInPlayer);
     $('ed-copy-xml').addEventListener('click', copyXml);
     $('ed-row-add').addEventListener('click', addRow);

@@ -65,15 +65,23 @@
           <button class="btn" id="ed-open-file" type="button">ファイルから開く…</button>
           <input accept=".xml,application/xml,text/xml" hidden id="ed-file-input" type="file"/>
         </div>
-        <p class="form-hint mb-0">配信の一覧はサイトに置いた写し（public/timelines/）を読みます。共有フォルダの XML を「ファイルから開く」で開くと、「上書き保存」でそのファイルに書き戻せます。</p>
+        <p class="form-hint mb-0">配信の一覧はサーバーの public/timelines/ を読みます。「ファイルから開く」は手元や共有フォルダの XML を開きます。</p>
       </div>
       <div class="field">
-        <span class="field-label">いま開いているもの</span>
+        <span class="field-label">元のファイル</span>
         <span id="ed-current">（まだ開いていません）</span>
       </div>
+      <div class="field" hidden id="ed-dir-field">
+        <span class="field-label">サーバーの timelines フォルダ</span>
+        <div class="field-inline">
+          <span id="ed-dir">未指定</span>
+          <button class="btn btn-sm" id="ed-dir-pick" type="button">フォルダを指定…</button>
+        </div>
+        <p class="form-hint mb-0">サーバーのファイルには、共有フォルダの …/ff14tools/castline/public/timelines を通して書きます（Chrome が初回とブラウザを開き直した後に許可を求めます）。</p>
+      </div>
       <div class="ed-toolbar">
-        <button class="btn btn-primary" disabled id="ed-save" type="button">上書き保存</button>
-        <button class="btn" disabled id="ed-save-as" type="button">名前を付けて保存…</button>
+        <button class="btn btn-primary" disabled id="ed-save" type="button">元のファイルに保存</button>
+        <button class="btn" disabled id="ed-save-as" type="button">別のファイルに保存…</button>
         <button class="btn" disabled id="ed-use-local" type="button">再生画面の「手元のファイル」に入れる</button>
         <button class="btn" disabled id="ed-copy-xml" type="button">XML をコピー</button>
       </div>
@@ -156,7 +164,7 @@
       <input class="form-control" id="ed-filter" placeholder="絞り込み（text・castname・tts）" style="max-width:18rem" type="search"/>
     </div>
     <p class="form-hint">行を選ぶと、追加・貼り付けはその下に入ります（選んでいなければ最後）。Shift を押しながら選ぶと範囲で選べます。
-      Ctrl+S で保存、入力欄の外で Ctrl+Z・Ctrl+Y で元に戻す・やり直す、Ctrl+C・Ctrl+V で行のコピー・貼り付け。コピーした行はほかのフェーズ・ほかのファイルにも貼れます。
+      Ctrl+S で元のファイルに保存（Ctrl+Shift+S で別のファイル）、入力欄の外で Ctrl+Z・Ctrl+Y で元に戻す・やり直す、Ctrl+C・Ctrl+V で行のコピー・貼り付け。コピーした行はほかのフェーズ・ほかのファイルにも貼れます。
       「合わせる」を外すと sync="false"（表示だけ）。t・duration は欄を離れると小数 1 桁に揃えます。</p>
     <span class="read-status mb-2" id="ed-row-status" role="status"></span>
     <div class="ed-table-wrap">
