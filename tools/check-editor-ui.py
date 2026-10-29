@@ -1,0 +1,119 @@
+# タイムラインの編集画面（editor.html、開発用）のブラウザ試験。保存のファイル選択は偽の窓に差し替え、書いた XML を受け取って確かめる。
+# 使い方: python3 tools/check-editor-ui.py [サイトの URL]
+import sys
+import xml.etree.ElementTree as ET
+from urllib.parse import urlsplit
+from playwright.sync_api import sync_playwright
+
+base = (sys.argv[1] if len(sys.argv) > 1 else 'https://192.168.11.100:8011/ff14tools/castline/').rstrip('/') + '/'
+FILE = 'aac-cruiserweight-m1-savage.xml'
+FAKE_SAVE = '''
+window.__saved = [];
+window.showSaveFilePicker = async (opts) => ({ name: opts.suggestedName, createWritable: async () => {
+    let buf = ''; return { write: async (s) => { buf += s; }, close: async () => { window.__saved.push(buf); } };
+} });
+'''
+
+with sync_playwright() as p:
+    # 開発以外のホスト名では動かないこと（同じサーバーを別の名前で開く）
+    host = urlsplit(base).hostname
+    b = p.chromium.launch(args=['--no-sandbox', f'--host-resolver-rules=MAP castline-public.test {host}'])
+    page = b.new_page(ignore_https_errors=True)
+    page.goto(base.replace(host, 'castline-public.test', 1) + 'editor.html')
+    page.wait_for_selector('#ed-blocked:not([hidden])')
+    assert page.locator('#ed-app').is_hidden()
+    page.close()
+
+    page = b.new_page(ignore_https_errors=True, viewport={'width': 1440, 'height': 1000})
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.add_init_script(FAKE_SAVE)
+    page.on('dialog', lambda d: d.accept())
+    page.goto(base + 'editor.html')
+    page.wait_for_function('document.querySelectorAll("#ed-source option").length > 1')
+    original = page.evaluate('(f) => fetch("timelines/" + f, {cache: "no-store"}).then((r) => r.text())', FILE)
+    page.locator('#ed-source').select_option(f'site:{FILE}')
+    page.locator('#ed-open-source').click()
+    page.wait_for_selector('#ed-editor:not([hidden])')
+    page.wait_for_function('document.getElementById("ed-check-status").textContent.includes("誤りはありません")')
+    assert '開きました。' in page.locator('#ed-file-status').inner_text()
+    rows = page.locator('#ed-entries tbody tr')
+    n = rows.count()
+    first_t = rows.nth(0).locator('[data-col="t"]').input_value()
+
+    # 何も変えずに保存すると元と同じ文字
+    page.keyboard.press('Control+s')
+    page.wait_for_function('window.__saved.length === 1')
+    assert page.evaluate('window.__saved[0]') == original, '変えずに保存した XML が元と違う'
+
+    # 1 行目の text を直し、t は欄を離れると 1 桁にそろう
+    rows.nth(0).locator('[data-col="text"]').fill('試験の表示')
+    rows.nth(0).locator('[data-col="t"]').fill('7')
+    rows.nth(0).locator('[data-col="castname"]').click()
+    assert rows.nth(0).locator('[data-col="t"]').input_value() == '7.0'
+    assert '保存していない変更あり' in page.locator('#ed-current').inner_text()
+
+    # 行を選んで複製・コピー・貼り付け・追加・削除
+    rows.nth(1).locator('[data-action="select"]').check()
+    page.locator('#ed-row-dup').click()
+    assert rows.count() == n + 1
+    assert rows.nth(2).locator('[data-col="castname"]').input_value() == rows.nth(1).locator('[data-col="castname"]').input_value()
+    page.locator('#ed-row-copy').click()
+    page.locator('#ed-row-paste').click()
+    assert rows.count() == n + 2
+    page.locator('#ed-row-add').click()
+    assert rows.count() == n + 3
+    page.wait_for_function('document.getElementById("ed-check-status").textContent.includes("誤りが")')  # castname が空
+    page.keyboard.type('試験の技')
+    page.wait_for_function('document.getElementById("ed-check-status").textContent.includes("誤りはありません")')
+    added = page.locator('#ed-entries tbody tr.selected')
+    assert added.count() == 1
+    added.locator('[data-col="sync"]').uncheck()
+    added.locator('[data-col="gimmick_icon"]').fill('tower.png')
+    assert 'none' not in added.locator('img.ed-icon').get_attribute('class')
+    page.locator('#ed-row-delete').click()
+    assert rows.count() == n + 2
+
+    # 元に戻す・やり直す（入力欄の外で Ctrl+Z）
+    page.locator('#ed-h-entries').click()
+    page.keyboard.press('Control+z')
+    assert rows.count() == n + 3
+    page.keyboard.press('Control+y')
+    assert rows.count() == n + 2
+
+    # 絞り込み
+    page.locator('#ed-filter').fill('試験の表示')
+    assert page.locator('#ed-entries tbody tr:not([hidden])').count() == 1
+    page.locator('#ed-filter').fill('')
+
+    # フェーズの追加（id は重ならない）と移り先
+    phases = page.locator('#ed-phase option').count()
+    page.locator('#ed-phase-add').click()
+    assert page.locator('#ed-phase option').count() == phases + 1
+    page.locator('#ed-row-add').click()
+    page.keyboard.type('次のフェーズの技')
+    page.locator('#ed-phase').select_option('0')
+    page.locator('#ed-next-add').click()
+    page.locator('#ed-next tbody tr').last.locator('[data-col="cast"]').fill('試験の技')
+
+    page.locator('#ed-save').click()
+    page.wait_for_function('window.__saved.length === 2')
+    saved = page.evaluate('window.__saved[1]')
+    root = ET.fromstring(saved.encode('utf-8'))
+    p1 = root.findall('phase')[0]
+    entries = p1.findall('entry')
+    assert len(entries) == n + 2
+    assert entries[0].get('text') == '試験の表示' and entries[0].get('t') == '7.0'
+    assert len(root.findall('phase')) == phases + 1
+    new_phase = root.findall('phase')[1]
+    assert new_phase.find('entry').get('castname') == '次のフェーズの技'
+    assert p1.findall('next')[-1].get('to') == new_phase.get('id') and p1.findall('next')[-1].get('cast') == '試験の技'
+    assert '<entry t="7.0" text="試験の表示" castname=' in saved  # 属性の順
+    assert '保存していない変更あり' not in page.locator('#ed-current').inner_text()
+
+    # 狭い画面でもページ全体は横にはみ出さない（表は枠の中でスクロール）
+    page.set_viewport_size({'width': 390, 'height': 844})
+    assert not page.evaluate('document.documentElement.scrollWidth > innerWidth')
+    assert not errors, errors
+    print(f'Editor: blocked on non-dev host, unchanged save identical, edit/dup/copy/paste/add/delete/undo/redo/filter/phase/next saved ({n} rows).')
+    b.close()

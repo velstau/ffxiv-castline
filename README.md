@@ -413,6 +413,34 @@ XML 1 つが 1 コンテンツ。読み込みは `public/js/timeline-xml.js`（`
 | `public/js/screen-source.js` | 画面共有のコマを記録を始めてからの秒つきで渡す（`video-source.js` と同じ使い方） |
 | `public/js/recorder.js` | 記録の画面 |
 
+## タイムラインの編集（開発用、`editor.html`）
+
+2026-10-29 のユーザーの要望。タイムラインの XML を、予定（entry）1 行ずつ表で直す画面。**一般のプレイヤーには出さない**:
+どの画面からもリンクせず、開発のホスト（`192.168.11.100`・`localhost`・`127.0.0.1`。`public/js/editor.js` の `DEV_HOSTS`）以外では
+「開発環境でだけ使えます」と出して動かない。**Castline を公開するときは `editor.html`・`js/editor.js`・`js/editor-xml.js` を配る物から外す**
+（いまは castline の本番反映の仕組みが無いので、作るときに除外に入れる）。
+開くのは https://192.168.11.100:8011/ff14tools/castline/editor.html 。
+
+- 開く: 配信の一覧（サイトの写し＝作業ツリーの `public/timelines/`）、このブラウザの手元のファイル、または「ファイルから開く」
+- 直せるもの: タイムラインの情報（content・title・author・license・sync-window・note）、フェーズ（id・name・start、追加・削除・並べ替え。
+  id を変えると、ほかのフェーズの移り先 to も付け替える）、移り先（next の全属性）、予定（t・text・castname・duration・sync・tts・window・gimmick_icon・skills_icon）。
+  gimmick_icon は用意したアイコンの一覧から選べ、横に絵が出る。知らない属性は「ほか」に出し、書き出しでも残す
+- 行の操作: 追加・複製・コピー・貼り付け（ほかのフェーズ・ファイルにも。テキストとしても XML の行がクリップボードに入る）・削除・上へ・下へ・t の順に並べる・元に戻す／やり直す・絞り込み
+- 保存: 「ファイルから開く」で開いたもの（File System Access API。開発は https なので Chrome で使える）は「上書き保存」でそのファイルに書き戻す。
+  配信の一覧から開いたものは、最初の保存でファイルの場所を選ぶ（共有フォルダの `public/timelines/` を選べば作業ツリーに入る）。
+  ほかに「再生画面の『手元のファイル』に入れる」（すぐ再生で試す）・XML のコピー。検査（再生と同じ `parseTimelineXml`）の誤りは画面に出し、誤りのまま保存するときは確かめる
+- 書き出しは `public/js/editor-xml.js`。属性は書かれた文字のまま持ち、順は生成画面と同じ（t・text・castname・duration・sync・tts・window・gimmick_icon・skills_icon）。
+  何も変えずに保存すると配信の 51 本とも元と同じ文字になる（`toTimelineXml` は `<note>` の `"` を `&quot;` にし、数を 1 桁に直すので使わない）。
+  t・duration は欄を離れたときだけ 1 桁にそろえる。**コメントは消える**（開いたときに件数を出す）
+- **配信の XML は変換の道具（`build-timelines.sh`）で作り直すと、この画面で直した text・tts などは消える**（「表示とアイコン」の注意と同じ）
+- 試験: `python3 tools/check-editor-ui.py`（開発以外のホスト名で動かないこと・変えずに保存して元と同じ・編集〜保存の一通り）
+
+| ファイル | 役割 |
+|---|---|
+| `public/editor.html` | 編集の画面（`index.html` の外の単独のページ。CSS もこのページの中） |
+| `public/js/editor.js` | 画面の操作・保存 |
+| `public/js/editor-xml.js` | XML を文字のまま読み書きする |
+
 ## Hojoring 用タイムラインの文言を重ねる（運営者の手元の道具）
 
 Hojoring の時刻は技が当たった時刻（「Xの「Y」」のログ）で、補助の敵の技や台詞・バフでも合わせているので、そのままでは

@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<!-- タイムラインの編集（開発用）。一般のプレイヤーには出さない: どの画面からもリンクせず、開発のホスト以外では動かない（js/editor.js の DEV_HOSTS）。
+     Castline を公開するときは editor.html・js/editor.js・js/editor-xml.js を配る物から外す（README の「タイムラインの編集（開発用）」） -->
+<html data-bs-theme="dark" lang="ja">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width,initial-scale=1" name="viewport"/>
+<meta content="#182433" name="theme-color"/>
+<meta content="noindex,nofollow" name="robots"/>
+<title>Castline — タイムラインの編集（開発用）</title>
+<link href="vendor/tabler/tabler.min.css" rel="stylesheet"/>
+<link href="css/app.css" rel="stylesheet"/>
+<style>
+.ed-toolbar { display:flex;flex-wrap:wrap;gap:.5rem;align-items:center; }
+.ed-toolbar .sep { width:1px;align-self:stretch;background:var(--tblr-border-color); }
+.ed-table-wrap { overflow:auto;max-height:70vh;border:1px solid var(--tblr-border-color);border-radius:var(--tblr-border-radius); }
+.ed-table { width:100%;border-collapse:separate;border-spacing:0; }
+.ed-table th { position:sticky;top:0;z-index:1;background:var(--tblr-bg-surface-secondary);white-space:nowrap;padding:.375rem .25rem;text-align:left;font-weight:600;border-bottom:1px solid var(--tblr-border-color); }
+.ed-table td { padding:.125rem .25rem;border-bottom:1px solid var(--tblr-border-color);vertical-align:middle; }
+.ed-table tr.selected td { background:var(--tblr-primary-lt); }
+.ed-table tr.no-sync td.c-t input { color:var(--tblr-secondary); }
+.ed-table input.form-control { padding:.125rem .375rem;min-width:0; }
+.ed-table input.invalid { border-color:var(--tblr-danger);color:var(--tblr-danger); }
+.ed-table .c-no { color:var(--tblr-secondary);text-align:right;font-variant-numeric:tabular-nums; }
+.ed-table .c-t input,.ed-table .c-duration input { width:5.5rem;text-align:right;font-variant-numeric:tabular-nums; }
+.ed-table .c-window input { width:5.5rem; }
+.ed-table .c-text input,.ed-table .c-tts input { min-width:14rem; }
+.ed-table .c-castname input { min-width:14rem; }
+.ed-table .c-gimmick_icon { white-space:nowrap; }
+.ed-table .c-gimmick_icon input { width:9rem;display:inline-block; }
+.ed-table .c-skills_icon input { min-width:8rem; }
+.ed-table .c-extra { color:var(--tblr-secondary);white-space:nowrap; }
+.ed-icon { width:1.5rem;height:1.5rem;vertical-align:middle;margin-right:.25rem; }
+.ed-icon.none { visibility:hidden; }
+.ed-errors { margin:0;padding-left:1.25rem; }
+.ed-dirty { color:var(--tblr-warning); }
+</style>
+</head>
+<body>
+<div class="page">
+<header class="navbar">
+  <div class="container-fluid gap-3">
+    <a class="navbar-brand" href="./">Castline</a>
+    <span class="badge bg-orange-lt">開発用</span>
+    <span class="text-secondary">タイムラインの編集</span>
+  </div>
+</header>
+<div class="page-wrapper">
+<main class="page-body" id="main">
+<div class="container-fluid">
+
+<div class="alert alert-danger" id="ed-blocked" role="alert" hidden>この画面は開発環境でだけ使えます。</div>
+
+<div id="ed-app" hidden>
+
+<section class="card mb-3" aria-labelledby="ed-h-file">
+  <h2 class="card-header card-title" id="ed-h-file">ファイル</h2>
+  <div class="card-body">
+    <div class="fields">
+      <div class="field">
+        <label class="field-label" for="ed-source">開くタイムライン</label>
+        <div class="field-inline">
+          <select class="form-select" id="ed-source" style="max-width:32rem"></select>
+          <button class="btn" id="ed-open-source" type="button">開く</button>
+          <button class="btn" id="ed-open-file" type="button">ファイルから開く…</button>
+          <input accept=".xml,application/xml,text/xml" hidden id="ed-file-input" type="file"/>
+        </div>
+        <p class="form-hint mb-0">配信の一覧はサイトに置いた写し（public/timelines/）を読みます。共有フォルダの XML を「ファイルから開く」で開くと、「上書き保存」でそのファイルに書き戻せます。</p>
+      </div>
+      <div class="field">
+        <span class="field-label">いま開いているもの</span>
+        <span id="ed-current">（まだ開いていません）</span>
+      </div>
+      <div class="ed-toolbar">
+        <button class="btn btn-primary" disabled id="ed-save" type="button">上書き保存</button>
+        <button class="btn" disabled id="ed-save-as" type="button">名前を付けて保存…</button>
+        <button class="btn" disabled id="ed-use-local" type="button">再生画面の「手元のファイル」に入れる</button>
+        <button class="btn" disabled id="ed-copy-xml" type="button">XML をコピー</button>
+      </div>
+      <span class="read-status" id="ed-file-status" role="status"></span>
+    </div>
+  </div>
+</section>
+
+<div id="ed-editor" hidden>
+
+<section class="card mb-3" aria-labelledby="ed-h-check">
+  <h2 class="card-header card-title" id="ed-h-check">検査</h2>
+  <div class="card-body">
+    <span class="read-status" id="ed-check-status" role="status"></span>
+    <ul class="ed-errors text-danger" id="ed-errors"></ul>
+  </div>
+</section>
+
+<section class="card mb-3" aria-labelledby="ed-h-head">
+  <h2 class="card-header card-title" id="ed-h-head">タイムラインの情報</h2>
+  <div class="card-body">
+    <div class="fields" style="grid-template-columns:repeat(auto-fit,minmax(16rem,1fr))">
+      <label class="field"><span class="field-label">content（コンテンツ名）</span><input class="form-control" data-head="content"/></label>
+      <label class="field"><span class="field-label">title（表示名）</span><input class="form-control" data-head="title"/></label>
+      <label class="field"><span class="field-label">author</span><input class="form-control" data-head="author"/></label>
+      <label class="field"><span class="field-label">license</span><input class="form-control" data-head="license"/></label>
+      <label class="field"><span class="field-label">sync-window（前 後）</span><input class="form-control" data-head="sync-window" placeholder="10 10"/></label>
+      <label class="field"><span class="field-label">format</span><input class="form-control" data-head="format"/></label>
+    </div>
+    <label class="field mt-3"><span class="field-label">note</span><textarea class="form-control" data-head="note" rows="2"></textarea></label>
+  </div>
+</section>
+
+<section class="card mb-3" aria-labelledby="ed-h-phase">
+  <h2 class="card-header card-title" id="ed-h-phase">フェーズ</h2>
+  <div class="card-body">
+    <div class="ed-toolbar mb-3">
+      <label class="visually-hidden" for="ed-phase">編集するフェーズ</label>
+      <select class="form-select" id="ed-phase" style="max-width:24rem"></select>
+      <button class="btn" id="ed-phase-add" type="button">フェーズを追加</button>
+      <button class="btn" id="ed-phase-up" type="button">前へ</button>
+      <button class="btn" id="ed-phase-down" type="button">後ろへ</button>
+      <button class="btn btn-outline-danger" id="ed-phase-delete" type="button">このフェーズを削除</button>
+    </div>
+    <div class="fields" style="grid-template-columns:repeat(auto-fit,minmax(14rem,1fr))">
+      <label class="field"><span class="field-label">id</span><input class="form-control" id="ed-phase-id"/></label>
+      <label class="field"><span class="field-label">name</span><input class="form-control" id="ed-phase-name"/></label>
+      <label class="field-check mt-4"><input class="form-check-input" id="ed-phase-start" type="checkbox"/>start="true"（ボスの戦闘の始まり）</label>
+    </div>
+    <h3 class="mt-4">移り先（next）</h3>
+    <p class="form-hint">上から順に見て、最初に満たしたものに移ります。cast・hp・time・hp-lost のどれか 1 つを書きます。from・until は cast のときだけ。</p>
+    <div class="ed-table-wrap" style="max-height:none">
+      <table class="ed-table" id="ed-next">
+        <thead><tr><th>to</th><th>cast</th><th>at</th><th>from</th><th>until</th><th>hp</th><th>time</th><th>hp-lost</th><th>ほか</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <button class="btn mt-2" id="ed-next-add" type="button">移り先を追加</button>
+  </div>
+</section>
+
+<section class="card mb-3" aria-labelledby="ed-h-entries">
+  <h2 class="card-header card-title" id="ed-h-entries">予定（entry）</h2>
+  <div class="card-body">
+    <div class="ed-toolbar mb-2">
+      <button class="btn" id="ed-row-add" type="button">行を追加</button>
+      <button class="btn" id="ed-row-dup" type="button">複製</button>
+      <button class="btn" id="ed-row-copy" type="button">コピー</button>
+      <button class="btn" id="ed-row-paste" type="button">貼り付け</button>
+      <button class="btn btn-outline-danger" id="ed-row-delete" type="button">削除</button>
+      <span class="sep"></span>
+      <button class="btn" id="ed-row-up" type="button">上へ</button>
+      <button class="btn" id="ed-row-down" type="button">下へ</button>
+      <button class="btn" id="ed-row-sort" type="button">t の順に並べる</button>
+      <span class="sep"></span>
+      <button class="btn" id="ed-undo" type="button">元に戻す</button>
+      <button class="btn" id="ed-redo" type="button">やり直す</button>
+      <span class="sep"></span>
+      <label class="visually-hidden" for="ed-filter">絞り込み</label>
+      <input class="form-control" id="ed-filter" placeholder="絞り込み（text・castname・tts）" style="max-width:18rem" type="search"/>
+    </div>
+    <p class="form-hint">行を選ぶと、追加・貼り付けはその下に入ります（選んでいなければ最後）。Shift を押しながら選ぶと範囲で選べます。
+      Ctrl+S で保存、入力欄の外で Ctrl+Z・Ctrl+Y で元に戻す・やり直す、Ctrl+C・Ctrl+V で行のコピー・貼り付け。コピーした行はほかのフェーズ・ほかのファイルにも貼れます。
+      「合わせる」を外すと sync="false"（表示だけ）。t・duration は欄を離れると小数 1 桁に揃えます。</p>
+    <span class="read-status mb-2" id="ed-row-status" role="status"></span>
+    <div class="ed-table-wrap">
+      <table class="ed-table" id="ed-entries">
+        <thead><tr>
+          <th><input aria-label="すべて選ぶ" class="form-check-input" id="ed-select-all" type="checkbox"/></th>
+          <th>#</th><th>t</th><th>text</th><th>castname</th><th>duration</th><th>合わせる</th><th>tts</th><th>window</th><th>gimmick_icon</th><th>skills_icon</th><th>ほか</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+</div>
+</div>
+
+<datalist id="ed-gimmick-list"></datalist>
+<datalist id="ed-phase-list"></datalist>
+
+</div>
+</main>
+<footer class="footer py-3 text-secondary"><div class="container-fluid">
+<p class="mb-2">本ツールは、株式会社スクウェア・エニックスとは関係のない非公式のツールです。FINAL FANTASY XIV の運営は外部ツールの使用を禁止しています。</p>
+<p class="mb-0">UI: Tabler（MIT）。ゲーム内の名称などの権利は株式会社スクウェア・エニックスに帰属します。© SQUARE ENIX</p>
+</div></footer>
+</div>
+</div>
+<script src="js/editor.js" type="module"></script>
+</body>
+</html>
