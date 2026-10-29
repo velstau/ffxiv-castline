@@ -51,6 +51,7 @@ with sync_playwright() as p:
     rows.nth(0).locator('[data-col="t"]').fill('7')
     rows.nth(0).locator('[data-col="castname"]').click()
     assert rows.nth(0).locator('[data-col="t"]').input_value() == '7.0'
+    assert page.locator('#ed-undo').is_enabled(), '入力して欄を離れたのに「元に戻す」が押せない'
     assert '保存していない変更あり' in page.locator('#ed-current').inner_text()
 
     # 行を選んで複製・コピー・貼り付け・追加・削除
@@ -96,11 +97,21 @@ with sync_playwright() as p:
     page.locator('#ed-next-add').click()
     page.locator('#ed-next tbody tr').last.locator('[data-col="cast"]').fill('試験の技')
 
-    page.locator('#ed-save').click()
+    # ほかのフェーズと同じ id にはできない
+    second_id = page.locator('#ed-phase option').nth(1).inner_text().split('. ')[1].split(' ')[0].split('（')[0]
+    page.locator('#ed-phase-id').fill(second_id)
+    page.locator('#ed-phase-name').click()
+    assert 'ほかのフェーズで使っています' in page.locator('#ed-row-status').inner_text()
+    assert page.locator('#ed-phase-id').input_value() != second_id
+
+    # 入力中のフェーズ名も Ctrl+S で保存される
+    page.locator('#ed-phase-name').fill('試験の前半')
+    page.keyboard.press('Control+s')
     page.wait_for_function('window.__saved.length === 2')
     saved = page.evaluate('window.__saved[1]')
     root = ET.fromstring(saved.encode('utf-8'))
     p1 = root.findall('phase')[0]
+    assert p1.get('name') == '試験の前半'
     entries = p1.findall('entry')
     assert len(entries) == n + 2
     assert entries[0].get('text') == '試験の表示' and entries[0].get('t') == '7.0'

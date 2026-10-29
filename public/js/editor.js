@@ -26,7 +26,9 @@ const state = {
     history: [],
     future: [],
     pending: null, // 入力欄に入ったときの写し（変えたら元に戻すの履歴に積む）
+    doc: 0, // 開いた文書の番号。読み込み・保存を待つ間に別の文書を開いたかを見分ける
 };
+let opening = 0; // 最後に始めた読み込みの番号
 let nextKey = 1;
 
 // ── 保存（localStorage） ──
@@ -145,12 +147,17 @@ async function openSource() {
     }
     const [kind, name] = [value.slice(0, value.indexOf(':')), value.slice(value.indexOf(':') + 1)];
     if (kind === 'site') {
+        const token = ++opening;
         try {
             const res = await fetch(TIMELINE_SITE + name, { cache: 'no-store' });
             if (!res.ok) {
                 throw new Error(`HTTP ${res.status}`);
             }
-            openXml(await res.text(), { name });
+            const text = await res.text();
+            // 待つ間に別のものを開き始めた・いまの文書を直したときは、黙って置き換えない
+            if (token === opening && confirmDiscard()) {
+                openXml(text, { name });
+            }
         } catch (e) {
             setStatus('ed-file-status', `${name} を読めません: ${e.message}`, 'ng');
         }
@@ -170,6 +177,7 @@ async function openFile() {
         $('ed-file-input').click();
         return;
     }
+    const token = ++opening;
     let handle;
     try {
         [handle] = await window.showOpenFilePicker({ id: 'castline-timelines', types: [{ description: 'タイムライン（XML）', accept: { 'application/xml': ['.xml'] } }] });
@@ -177,7 +185,10 @@ async function openFile() {
         return; // 選ぶのをやめた
     }
     const file = await handle.getFile();
-    openXml(await file.text(), { name: file.name, handle });
+    const text = await file.text();
+    if (token === opening && confirmDiscard()) {
+        openXml(text, { name: file.name, handle });
+    }
 }
 
 function openXml(text, source) {
@@ -191,6 +202,7 @@ function openXml(text, source) {
     }
     state.model = withKeys(model);
     state.source = source;
+    state.doc++;
     state.phaseIndex = 0;
     state.selected.clear();
     state.anchor = null;
@@ -234,10 +246,13 @@ async function saveFile() {
         return;
     }
     const xml = xmlOf();
+    const { doc, source } = state;
     try {
-        await writeTo(state.source.handle, xml);
-        state.savedXml = xml;
-        setStatus('ed-file-status', `${state.source.name} に保存しました。`, 'ok');
+        await writeTo(source.handle, xml);
+        if (doc === state.doc) {
+            state.savedXml = xml;
+        }
+        setStatus('ed-file-status', `${source.name} に保存しました。`, 'ok');
     } catch (e) {
         setStatus('ed-file-status', `保存できません: ${e.message}`, 'ng');
     }
@@ -255,6 +270,7 @@ async function saveAs(checked = false) {
         refresh();
         return;
     }
+    const doc = state.doc;
     let handle;
     try {
         handle = await window.showSaveFilePicker({ id: 'castline-timelines', suggestedName: state.source.name, types: [{ description: 'タイムライン（XML）', accept: { 'application/xml': ['.xml'] } }] });
@@ -263,6 +279,11 @@ async function saveAs(checked = false) {
     }
     try {
         await writeTo(handle, xml);
+        // 待つ間に別の文書を開いていたら、その文書の保存先にしない（次の上書き保存で別の中身を書かないように）
+        if (doc !== state.doc) {
+            setStatus('ed-file-status', `${handle.name} に保存しました。`, 'ok');
+            return;
+        }
         state.source = { name: handle.name, handle };
         state.savedXml = xml;
         setStatus('ed-file-status', `${handle.name} に保存しました。次からの「上書き保存」もこのファイルに書きます。`, 'ok');
@@ -304,6 +325,8 @@ async function copyXml() {
 
 // ── 表示 ──
 function renderAll() {
+    // 表を作り直すと入力中の欄が消え、focusout が来ないことがある。入ったときの写しを残すと古い形を履歴に積むので捨てる
+    state.pending = null;
     renderHead();
     renderPhases();
     renderNext();
@@ -641,6 +664,8 @@ function beginEdit() {
 function endEdit() {
     if (state.pending !== null && state.pending !== snapshot()) {
         pushHistory(state.pending);
+        state.pending = null;
+        refresh(); // 「元に戻す」を押せるように
     }
     state.pending = null;
 }
@@ -734,6 +759,12 @@ function bindHeadAndPhase() {
     $('ed-phase-id').addEventListener('change', () => {
         const oldId = phase().attrs.id;
         const newId = $('ed-phase-id').value.trim();
+        // 空や、ほかのフェーズと同じ id にはしない（移り先の付け替えで、別のフェーズへの to まで変わってしまう）
+        if (!newId || state.model.phases.some((p, i) => i !== state.phaseIndex && p.attrs.id === newId)) {
+            $('ed-phase-id').value = oldId ?? '';
+            setStatus('ed-row-status', newId ? `id「${newId}」はほかのフェーズで使っています。` : 'id は空にできません。', 'ng');
+            return;
+        }
         let n = 0;
         change(() => {
             setAttr(phase().attrs, 'id', newId);
@@ -759,6 +790,8 @@ function bindKeys() {
         const k = ev.key.toLowerCase();
         if ((ev.ctrlKey || ev.metaKey) && k === 's') {
             ev.preventDefault();
+            // 入力中の欄を確定してから保存する（フェーズの id・name は change で反映するため）
+            document.activeElement?.blur?.();
             ev.shiftKey ? saveAs() : saveFile();
             return;
         }
