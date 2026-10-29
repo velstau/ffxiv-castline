@@ -184,8 +184,9 @@ async function openFile() {
     let handle;
     try {
         [handle] = await window.showOpenFilePicker({ id: 'castline-timelines', types: XML_TYPES });
-    } catch {
-        return; // 選ぶのをやめた
+    } catch (e) {
+        pickerFailed(e);
+        return;
     }
     const file = await handle.getFile();
     const text = await file.text();
@@ -244,6 +245,12 @@ async function writeTo(handle, xml) {
     await writable.write(xml);
     await writable.close();
 }
+// 選ぶ窓を閉じた（AbortError）ときは何も出さない。開けなかったとき（クリックから時間が経った SecurityError など）は理由を出す
+function pickerFailed(e) {
+    if (e?.name !== 'AbortError') {
+        setStatus('ed-file-status', `選ぶ窓を開けません（${e?.name ?? ''}: ${e?.message ?? e}）。もう一度ボタンを押してください。`, 'ng');
+    }
+}
 const fsaSupported = () => Boolean(window.showDirectoryPicker && window.showSaveFilePicker);
 
 // IndexedDB（File System Access のハンドルはここにだけ覚えられる）。覚えられなくても、そのたびに選べば使える
@@ -275,8 +282,9 @@ async function pickTimelinesDir() {
     let dir;
     try {
         dir = await window.showDirectoryPicker({ id: 'castline-timelines', mode: 'readwrite' });
-    } catch {
-        return null; // 選ぶのをやめた
+    } catch (e) {
+        pickerFailed(e);
+        return null;
     }
     let local = '';
     try {
@@ -403,7 +411,8 @@ async function saveOther() {
     let handle;
     try {
         handle = await window.showSaveFilePicker({ id: 'castline-other', suggestedName: name, types: XML_TYPES });
-    } catch {
+    } catch (e) {
+        pickerFailed(e);
         return;
     }
     try {
