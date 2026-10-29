@@ -358,7 +358,8 @@ async function saveOrigin() {
         return;
     }
     const xml = xmlOf();
-    const { doc, source } = state;
+    // 比べる基準は保存を始めたときの文字に固定する（待つ間に同じファイルを開き直すと state.diskText が変わるため）
+    const { doc, source, diskText } = state;
     try {
         const target = await originTarget();
         if (!target) {
@@ -366,12 +367,16 @@ async function saveOrigin() {
         }
         // 開いた後に、ほかで直されていないか（エディタで直した・別のタブで保存した）
         const now = await target.read();
-        if (now !== state.diskText && now !== xml && !confirm(`${originLabel(source)}は、開いた後にほかで変わっています。この画面の内容で上書きしますか？`)) {
+        if (now !== diskText && now !== xml && !confirm(`${originLabel(source)}は、開いた後にほかで変わっています。この画面の内容で上書きしますか？`)) {
             setStatus('ed-file-status', '保存をやめました。', 'warn');
             return;
         }
+        // 待つ間に別の文書を開いた（開き直した）ら書かない。古い内容で、開き直した後のファイルを上書きしないように
+        if (doc !== state.doc) {
+            setStatus('ed-file-status', '保存の途中で別の文書を開いたので、保存をやめました。', 'warn');
+            return;
+        }
         await target.write(xml);
-        // 待つ間に別の文書を開いていたら、その文書を保存済みにしない
         if (doc === state.doc) {
             state.savedXml = xml;
             state.diskText = xml;
