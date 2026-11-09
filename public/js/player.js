@@ -18,6 +18,7 @@ import { GUIDE_STEPS, guideSteps } from './player-guide.js';
 import { icon } from './icons.js';
 import { Pip, pipSupported, PIP_SCALE, PIP_FONTS, pipScale, applyPipStyle } from './pip.js';
 import { Speech, DEFAULT_SPEECH, japaneseVoices, voicevoxStyles } from './speech.js';
+import { createDevLog } from './dev-log.js';
 
 const STORE_SETTINGS = 'castline.player.settings';
 const INTERVAL_MS = 500;
@@ -146,6 +147,30 @@ function log(message, at = Date.now()) {
     const area = $('log');
     area.value += `${clockText(new Date(at))} ${message}\n`;
     area.scrollTop = area.scrollHeight;
+    devLog?.line(message, at);
+}
+
+// 開発のホストで開いたときだけ、記録をサーバーにも保存する（dev-log.js）。読んだ生の文字もサーバーの記録にだけ残す
+const devLog = createDevLog('player', { onError: (message) => log(`開発用: 記録をサーバーに送れませんでした（${message}）。送れるまでためておきます`) });
+
+/** 開発用: 各範囲で読んだ生の文字と判断を、変わったときだけサーバーの記録に残す（画面の記録には出さない） */
+function devReads(at, obs, black, dim) {
+    if (!devLog) {
+        return;
+    }
+    const engine = state.engine;
+    const parts = [
+        engine ? `状態 ${engine.status(at).state}${engine.startAllowed ? '' : '（開始不可）'}` : 'タイムラインなし',
+        'countdown' in obs ? `カウントダウン「${obs.raw?.countdown ?? ''}」→${JSON.stringify(obs.countdown)}` : null,
+        'hp' in obs ? `HP「${obs.raw?.hp ?? ''}」→${obs.hp}` : null,
+        'enmity' in obs ? `敵対リスト「${obs.raw?.enmity ?? ''}」→${obs.enmity}` : null,
+        ...obs.casts.map((cast) => `詠唱（${cast.source === 'bar' ? 'バー' : 'リスト'}）「${cast.text}」→${cast.decided ?? '-'}`),
+        black ? '暗転' : dim ? '暗い' : null,
+    ].filter(Boolean).join(' | ');
+    if (parts !== state.devLastReads) {
+        state.devLastReads = parts;
+        devLog.line(`[読取] ${parts}`, at);
+    }
 }
 function setStatus(id, text, kind = '') {
     $(id).textContent = text;
@@ -492,6 +517,7 @@ async function tick({ bitmap: frame, at }) {
     if (state.regionsKey !== key) {
         return;
     }
+    devReads(at, obs, black, dim);
 
     if (wantContent && state.regions.content && !state.detectedContent && !state.contentMissWarned) {
         if (obs.content?.decided) {
@@ -1103,6 +1129,9 @@ async function init() {
         requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
+    if (devLog) {
+        log(`開発用: 記録をサーバーにも保存します（castline/${devLog.file}）`);
+    }
     loadModel();
 }
 

@@ -23,27 +23,35 @@ export function looksLikeEnemyName(text) {
  * }>} 範囲が無い・読まなかった項目は含めない
  */
 export async function readFrame(ocr, frame, regions, want) {
-    const out = { casts: [] };
+    // raw は読んだ生の文字（開発用の記録 dev-log.js で、何を読んでそう判断したかを残すため）
+    const out = { casts: [], raw: {} };
     const castCandidates = want.castCandidates ?? [];
     if (regions.content && want.content) {
         out.content = await readContent(ocr, frame, regions.content, want.content);
     }
     if (regions.countdown && want.countdown) {
-        out.countdown = (await readCountdown(ocr.detector, ocr.recognizer, frame, regions.countdown)).countdown;
+        const read = await readCountdown(ocr.detector, ocr.recognizer, frame, regions.countdown);
+        out.countdown = read.countdown;
+        out.raw.countdown = read.text;
     }
     if (regions.hp) {
-        out.hp = parseHpPercent((await ocr.recognizer.read(frame, regions.hp)).text);
+        const text = (await ocr.recognizer.read(frame, regions.hp)).text;
+        out.hp = parseHpPercent(text);
+        out.raw.hp = text;
     }
     if (regions.enmity) {
         if (castCandidates.length === 0) {
             // 文字の箱があるときだけ読んで、名前かを確かめる（戦闘外はたいてい空なので、読むのはまれ）
-            out.enmity = (await ocr.detector.detect(frame, regions.enmity)).boxes.length > 0
-                && looksLikeEnemyName((await ocr.recognizer.read(frame, regions.enmity)).text);
+            const boxes = (await ocr.detector.detect(frame, regions.enmity)).boxes.length;
+            const text = boxes > 0 ? (await ocr.recognizer.read(frame, regions.enmity)).text : '';
+            out.enmity = boxes > 0 && looksLikeEnemyName(text);
+            out.raw.enmity = text;
         } else {
             // 敵対リストの各行には、詠唱中の技名が途中で切れて出る（「テトラフレア・コ…」）
             const list = await readCast(ocr.detector, ocr.recognizer, frame, regions.enmity, castCandidates,
                 { wholeIfNoLines: false, truncated: true });
             out.enmity = list.lines > 0;
+            out.raw.enmity = list.text;
             out.casts.push({ source: 'list', text: list.text, decided: list.result.decided });
         }
     }
