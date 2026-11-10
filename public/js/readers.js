@@ -158,6 +158,11 @@ export async function readCast(detector, recognizer, source, rect, candidates, {
             continue;
         }
         texts.push(read.text);
+        // 敵対リストの行に、かぎ括弧は出ない。範囲に入ったせりふ（「またも「クラウドキリング」!」）の技名では同期しない
+        // （2026-11-11 ヘビー級1 零式: 詠唱の 8 秒後に出るせりふで同期し、タイムラインが 7.9 秒遅れた）
+        if (truncated && /[「『]/.test(read.text)) {
+            continue;
+        }
         const result = pickCast(recognizer, read, candidates, { truncated });
         // 決まった行を優先し、どちらも同じなら減点の小さい行
         if (!best

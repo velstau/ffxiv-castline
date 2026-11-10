@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
     findCountdownLine, countdownRegionFrom, countdownSearchArea, findHpLine, findEnmityLine, findCastLine,
-    classifyCombatLines, castRegionFrom, fuzzyContains, damagedHp,
+    classifyCombatLines, castRegionFrom, fuzzyContains, damagedHp, isSpeakerLine,
 } from '../public/js/region-finder.js';
 
 const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
@@ -142,4 +142,19 @@ test('詠唱バー（厳しい照合）: 余計な文字は 1 文字まで・技
     assert.equal(findCastLine([line('ナークル', 'サークル')], { strict: true })?.cast, 'サークル'); // 1 文字違いは採る（読み違い）
     assert.equal(findCastLine([line('ブリザガに突進誘', 'ブリザガ')]), null); // 厳しくない照合でも +3 文字まで
     assert.equal(findCastLine([line('ブリザガに', 'ブリザガ')])?.cast, 'ブリザガ');
+});
+
+test('敵対リスト: 吹き出しの話し手の名前（下にせりふの行が続く）は採らない（2026-11-11 ヘビー級1 零式）', () => {
+    const name = (text, x, y) => ({ x, y, w: 200, h: 21, text });
+    // 戦闘開始のせりふ。名前の下に 2 行（「……」で終わる行・「。」で終わる行）
+    const bubble = [name('ヴァンプ・ファタール', 960, 204), { x: 950, y: 236, w: 260, h: 21, text: 'ああもう、小賢しい……' },
+        { x: 950, y: 262, w: 300, h: 21, text: 'よこしなさい……もっと、もっと。' }];
+    assert.ok(isSpeakerLine(bubble[0], bubble));
+    assert.equal(findEnmityLine(bubble, 'ヴァンプ・ファタール'), null);
+    // 本物の敵対リストがあればそちらを採る（下の行に技名が切れた「…」が 1 つあっても話し手にしない）
+    const list = [name('ヴァンプ・ファタール', 779, 450), { x: 779, y: 476, w: 260, h: 21, text: 'ヴァンプ・ファタール ヴァンプス…' }];
+    const line = findEnmityLine([...bubble, ...list], 'ヴァンプ・ファタール');
+    assert.deepEqual([line.x, line.y], [779, 450]);
+    // 実際の戦闘開始の画面で見つかっていた行は、そのまま採る
+    assert.equal(findEnmityLine(fixture('scan-combat-start'), 'レッドホット').text, 'レッドホット');
 });

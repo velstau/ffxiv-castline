@@ -127,6 +127,7 @@ const onBaseline = (line, baseline) => baseline.some((b) => overlaps(line, b));
  * 頭上やターゲットの名前は「Lv100 名前」で、「L100」「レ100」「ル10ロ」とも読めるので、数字のある行は除く。
  * チャットの文（「〜は「技」の構え。」）も名前を含むので、かぎ括弧・句読点のある行も除く。
  * HP の行・詠唱バーと重なる行、戦闘前にも文字があった場所（baseline）に重なる行も除く。
+ * 吹き出しの話し手の名前（名前だけの行の下に、せりふの行が続く）も除く（isSpeakerLine）。
  */
 export function findEnmityLine(lines, enemyName, exclude = [], baseline = []) {
     if (!enemyName) {
@@ -136,9 +137,24 @@ export function findEnmityLine(lines, enemyName, exclude = [], baseline = []) {
         && chars(l.text) <= chars(enemyName) + 12
         && !exclude.some((r) => r && overlaps(l, r))
         && !onBaseline(l, baseline)
-        && fuzzyContains(l.text, enemyName));
+        && fuzzyContains(l.text, enemyName)
+        && !isSpeakerLine(l, lines));
     fits.sort((a, b) => chars(a.text) - chars(b.text));
     return fits[0] ?? null;
+}
+
+// せりふの行の印: 文の終わりの記号か「……」。敵対リストで技名が切れたときの「…」は 1 つなので当てない
+const SPEECH = /[。！!？?]|…{2}|\.{6}/;
+
+/**
+ * 吹き出しの話し手の名前の行か: すぐ下（3 行ほどの間）に、横に重なるせりふの行がある。
+ * 2026-11-11 ヘビー級1 零式: 戦闘開始のせりふの吹き出し「ヴァンプ・ファタール / ああもう、小賢しい……」の名前を
+ * 敵対リストとして見つけ、範囲にせりふが入って敵対リストが出たり消えたりし、せりふの技名で同期がずれた。
+ */
+export function isSpeakerLine(line, lines) {
+    return lines.some((m) => m !== line && m.y > line.y && m.y - (line.y + line.h) <= line.h * 3
+        && m.x < line.x + line.w + line.h * 6 && line.x - line.h * 6 < m.x + m.w
+        && SPEECH.test(m.text));
 }
 
 /**

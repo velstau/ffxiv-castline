@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { LINE_END_CHARS, spottingPenalty } from '../public/js/ctc.js';
-import { pickCast, parseCountdown, readCountdown, combineCandidates } from '../public/js/readers.js';
+import { pickCast, parseCountdown, readCountdown, combineCandidates, readCast } from '../public/js/readers.js';
 
 const SKILLS = ['創世の真炎', 'オクタフレア・コンシーヴ', 'テトラフレア・コンシーヴ', '熾炎創火', '創獣炎舞'];
 
@@ -102,4 +102,15 @@ test('コンテンツ名: 1 回では差がつかない読み取りを足し合�
     // 1 位が読み取った文字と大きく違う（一覧に無いものを読んだ）なら決めない
     const far = (p) => ({ text: '全然違う文字列', ranked: [{ text: a, logP: p }, { text: b, logP: p - 3 }] });
     assert.equal(combineCandidates([far(-30), far(-30), far(-30)]), null);
+});
+
+test('敵対リスト: 範囲に入ったせりふ（かぎ括弧の付いた技名）では決めない（2026-11-11 ヘビー級1 零式「またも「クラウドキリング」!」）', async () => {
+    const detector = { detect: async (source, rect) => ({ boxes: source.map((text, i) => ({ x: 0, y: i * 20, w: 200, h: 20, text })), ms: 0 }) };
+    const recognizer = { ...r, read: async (source, line) => ({ ...r.read(line.text), ms: 0 }) };
+    const list = (texts) => readCast(detector, recognizer, texts, { x: 0, y: 0, w: 200, h: 100 }, SKILLS, { wholeIfNoLines: false, truncated: true });
+    const speech = await list(['またも「創世の真炎」!']);
+    assert.equal(speech.result.decided, null);
+    assert.equal(speech.lines, 1); // 文字はあるので、敵対リストが出ている扱いは変えない
+    assert.match(speech.text, /創世の真炎/); // 読んだ文字は記録に残す
+    assert.equal((await list(['またも「創世の真炎」!', 'Bヘファイストテトラフレア・コ…'])).result.decided, 'テトラフレア・コンシーヴ');
 });
