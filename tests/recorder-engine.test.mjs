@@ -139,6 +139,27 @@ test('始まりの誤判定: HP も詠唱も読めないまま敵対リストが
     assert.equal(falseStart(real, 70000, 0), false);
 });
 
+test('始まりの誤判定: カウントダウンの「戦闘開始！」で始めた直後は、戦闘前から敵対リストが消えていても当たらない', () => {
+    // 実機と同じく、カウントダウンの間も敵対リストは空（消えた時刻が戦闘より前に残る）
+    const e = engine();
+    e.countdown(10000, 15);
+    enmityOff(e, 10000, 24500);
+    e.started(25000);
+    assert.equal(e.status(25000).state, 'combat');
+    assert.equal(falseStart(e, 25000, 0), false); // 2026-11-10 の実機では、ここで解除していた
+    enmityOff(e, 25500, 29500);
+    assert.equal(falseStart(e, 29500, 0), false);
+    enmityOff(e, 30000, 30000);
+    assert.equal(falseStart(e, 30000, 0), true); // 始めてから 5 秒、HP も詠唱も敵対リストも無ければ誤り
+    const real = engine();
+    real.countdown(10000, 15);
+    enmityOff(real, 10000, 24500);
+    real.started(25000);
+    real.hpPercent(27000, 99.3);
+    enmityOff(real, 25500, 30000);
+    assert.equal(falseStart(real, 30000, 0), false);
+});
+
 test('申請中かどうか: 申請中の表示・コンテンツ名・ほかの文字・何も映っていない', () => {
     // 2026-10-24 ユーザーの画面（コンテンツルーレット：エキスパートの申請中）を実際の文字認識で読んだ行
     const queue = { text: 'コンテンツルーレット：エキスパート', decided: null, lines: ['コンテンツ参加申請中', 'コンテンツルーレット：エキスパート', '現在マッチング先選定の待機中です', '申請時のロールでの待機順番：16番目', '経過時間：2:08/平均待機時間：5分未満'] };

@@ -31,8 +31,11 @@ export const FALSE_START_OFF_MS = 5000;
 
 /** 始まりの判定が誤りだった疑い（engine の時刻 ms で）。casts: この戦闘で記録した詠唱の回数 */
 export function falseStart(engine, ms, casts) {
+    // 消えている長さは、戦闘を始めた時刻より前を数えない。カウントダウンの「戦闘開始！」で始めたときは、敵対リストは戦闘の前から消えている
+    // （2026-11-10 ヘビー級1 零式の実機: 本物の「戦闘開始！」を同じ瞬間に誤りとして解除し、3.5 秒後に敵対リストで始め直して同期が 4 秒ずれた）。
+    // 始めてから FALSE_START_OFF_MS 待つのは、エンジンのカウントダウンの取り消し（COUNTDOWN_GIVE_UP_MS）と同じ長さ
     return engine.status(ms).state === 'combat' && engine.hasEnmity && engine.hp === null && casts === 0
-        && engine.enmityOffSince !== null && ms - engine.enmityOffSince >= FALSE_START_OFF_MS;
+        && engine.enmityOffSince !== null && ms - Math.max(engine.enmityOffSince, engine.startAt ?? -Infinity) >= FALSE_START_OFF_MS;
 }
 
 /** 記録用の討伐の疑い（engine の時刻 ms で）。戦闘中で、最後に読んだ HP が REC_KILL_HP 以下、敵対リストが REC_KILL_OFF_MS 以上消えている */

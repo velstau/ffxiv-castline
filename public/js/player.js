@@ -4,7 +4,7 @@ import './storage-migrate.js';
 import { FrameSource, captureSession } from './capture.js';
 import { OcrClient } from './ocr-client.js';
 import { combineCandidates } from './readers.js';
-import { isBlackFrame, isDimFrame } from './blackout.js';
+import { isBlackFrame, isDimFrame, darkShareFrame } from './blackout.js';
 import { falseStart } from './cast-recorder.js';
 import { needsKillConfirmation, isDutyCompleteText, ClearNoticeTracker } from './combat-end.js';
 import { TimelineEngine } from './timeline-engine.js';
@@ -154,11 +154,13 @@ function log(message, at = Date.now()) {
 const devLog = createDevLog('player', { onError: (message) => log(`開発用: 記録をサーバーに送れませんでした（${message}）。送れるまでためておきます`) });
 
 /** 開発用: 各範囲で読んだ生の文字と判断を、変わったときだけサーバーの記録に残す（画面の記録には出さない） */
-function devReads(at, obs, black, dim) {
+function devReads(at, obs, frame, black, dim) {
     if (!devLog) {
         return;
     }
     const engine = state.engine;
+    // 黒い点の割合（30% 以上のときだけ、10% 刻み。全滅の暗転が「暗い」止まりだった件の、しきい値を決めるため 2026-11-11）
+    const share = Math.floor(darkShareFrame(frame) * 10) * 10;
     const parts = [
         engine ? `状態 ${engine.status(at).state}${engine.startAllowed ? '' : '（開始不可）'}` : 'タイムラインなし',
         'countdown' in obs ? `カウントダウン「${obs.raw?.countdown ?? ''}」→${JSON.stringify(obs.countdown)}` : null,
@@ -166,6 +168,7 @@ function devReads(at, obs, black, dim) {
         'enmity' in obs ? `敵対リスト「${obs.raw?.enmity ?? ''}」→${obs.enmity}` : null,
         ...obs.casts.map((cast) => `詠唱（${cast.source === 'bar' ? 'バー' : 'リスト'}）「${cast.text}」→${cast.decided ?? '-'}`),
         black ? '暗転' : dim ? '暗い' : null,
+        share >= 30 ? `黒い点 ${share}%台` : null,
     ].filter(Boolean).join(' | ');
     if (parts !== state.devLastReads) {
         state.devLastReads = parts;
@@ -517,7 +520,7 @@ async function tick({ bitmap: frame, at }) {
     if (state.regionsKey !== key) {
         return;
     }
-    devReads(at, obs, black, dim);
+    devReads(at, obs, frame, black, dim);
 
     if (wantContent && state.regions.content && !state.detectedContent && !state.contentMissWarned) {
         if (obs.content?.decided) {
