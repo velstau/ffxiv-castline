@@ -487,7 +487,7 @@ async function watch(live, bitmap, at) {
         engine.countdown(ms, obs.countdown.seconds);
     }
     if ('hp' in obs) {
-        engine.hpPercent(ms, obs.hp);
+        engine.hpPercent(ms, obs.hp, obs.hpTarget);
     }
     if ('enmity' in obs) {
         if (obs.enmity !== live.enmity) {

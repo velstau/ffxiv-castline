@@ -626,7 +626,7 @@ async function tick({ bitmap: frame, at }) {
             engine.countdown(at, obs.countdown.seconds);
         }
         if ('hp' in obs) {
-            engine.hpPercent(at, obs.hp);
+            engine.hpPercent(at, obs.hp, obs.hpTarget);
         }
         if ('enmity' in obs) {
             if (obs.enmity !== state.lastEnmity) {

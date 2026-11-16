@@ -15,6 +15,8 @@
 //                        2 つ以上あると、戦闘が始まってもどのボスかは決めず、最初に読めた技が入っている start のフェーズに決める。
 //                        決まらないまま終わった戦闘（道中）では何も出さない。start が無いか 1 つなら phases[0] から始める
 
+import { TargetVote } from './target-name.js';
+
 /** 技名の欄（「A|B」）を、照合する名前の配列にする */
 export function castNames(name) {
     return String(name).split('|').map((n) => n.trim()).filter(Boolean);
@@ -162,10 +164,12 @@ export class TimelineEngine {
         this.enmityOnSince = null;
         this.enmityOffSince = null;
         this.holdUntilEnmityOff = false; // 手動で止めた後、敵対リストが一度消えるまで敵対リストでは始めない
-        this.lastHpAt = null;
+        this.lastHpAt = this.otherHpAt = null; // otherHpAt: ボスではない相手の HP を最後に読んだ時刻
         this.hp = null;
         this.pendingHp = null; // 大きく下がって確かめ待ちの HP {at, value}
         this.hpAliveAt = null; // 最後に 0% より高い HP を採った時刻（敵対リストが消えた後なら、ボスは生きている）
+        this.targetVote = new TargetVote(); // HP の範囲に写る名前の数（いちばん長くターゲットしている相手をボスとみなす）
+        this.offTarget = null; // ボスではない相手の HP を捨てている間、その名前（記録を切り替わりのときだけ出す）
         this.blackSince = null;
         this.blackLastAt = null; // 最後に黒かったコマの時刻
         this.lastDimAt = null; // 最後に画面が暗くなっていたコマの時刻（討伐の瞬間）
@@ -254,9 +258,10 @@ export class TimelineEngine {
             this.startAt = at;
             this.phaseStartAt = at;
             this.hp = null;
-            this.lastHpAt = null;
+            this.lastHpAt = this.otherHpAt = null; // otherHpAt: ボスではない相手の HP を最後に読んだ時刻
             this.pendingHp = null;
             this.hpAliveAt = null;
+            this.clearTargets();
             this.log(at, 'ボスが決まらないまま敵対リストがまた出たので、ここから次のプルとして数える');
         }
         if (shown) {
@@ -334,10 +339,36 @@ export class TimelineEngine {
         return this.hp;
     }
 
-    hpPercent(at, value) {
+    /**
+     * @param {number|null} value HP（%）
+     * @param {string|null} [target] HP の範囲で % の後ろに読めたターゲットの名前。ボスではない相手（雑魚）の HP は使わない
+     *        （2026-11-12 ヘビー級1 零式: 雑魚の HP 2.3% と敵対リストの消失が重なり、討伐の誤判定の手前までいった）
+     */
+    hpPercent(at, value, target = null) {
         if (value === null) {
             this.advance(at);
             return;
+        }
+        if (target) {
+            const judged = this.targetVote.judge(target);
+            if (judged.boss === false) {
+                if (this.offTarget === null) {
+                    this.log(at, `ターゲット「${judged.label}」はボス（「${judged.bossLabel}」）ではないので、その HP（${value}%）を使わない`);
+                }
+                this.offTarget = judged.label;
+                // ボスの HP としては使わないが、敵がまだいる証拠にはする（hpLost で「ボスが消えた」と移らない・
+                // 敵対リストが途切れても討伐にしない。どちらもこれまで雑魚の HP で保たれていた）
+                this.otherHpAt = at;
+                if (value > 0) {
+                    this.hpAliveAt = at;
+                }
+                this.advance(at);
+                return;
+            }
+            if (judged.boss === true && this.offTarget !== null) {
+                this.log(at, `ターゲットがボス（「${judged.bossLabel}」）に戻った。HP ${value}% から使う`);
+                this.offTarget = null;
+            }
         }
         // 疑うのは直前に読めていた値からの急な変化だけ（HP を何秒も読めなかった後なら、その間に大きく減っていてよい）。
         // 上がる向きも疑う（討伐の直前に 4.7→47→0.4 と読むと、47 を採ったうえで 0.4 を保留し、討伐にならない）
@@ -524,10 +555,11 @@ export class TimelineEngine {
         // 前の戦闘で読んだ HP は使わない（カウントダウンなしで続けて始めたとき、前の戦闘の HP 3% で次の戦闘がすぐ討伐になった。
         // 2026-10-23 ユーザーのエキルレの記録で、雑魚の戦闘が始まって数秒で前の HP のまま終わった）
         this.hp = null;
-        this.lastHpAt = null;
+        this.lastHpAt = this.otherHpAt = null; // otherHpAt: ボスではない相手の HP を最後に読んだ時刻
         this.pendingHp = null;
         this.lastDimAt = null;
         this.hpAliveAt = null;
+        this.clearTargets();
         // ボスが何体もいるときは最初に読めた技で決める（cast）。それまでは戦闘開始を 0 秒として数える
         this.phase = this.starts.length > 1 ? null : this.starts[0];
         this.phaseStartAt = startAt;
@@ -568,6 +600,7 @@ export class TimelineEngine {
         this.phaseStartAt = at - found.entry.t * 1000;
         this.lastSyncAt = at;
         this.synced.add(found.entry);
+        this.clearTargets();
         this.log(at, `ボスを決めた: ${found.phase.name ?? found.phase.id}（詠唱 ${name} → ${found.entry.t} 秒${found.how}）`);
     }
 
@@ -583,7 +616,13 @@ export class TimelineEngine {
         this.synced = new Set();
         this.lastSyncAt = null;
         this.pendingSync = null;
+        this.clearTargets(); // ボスが替わるフェーズがある（絶アルテマなど）ので、移った先のボスは数え直して決める
         this.log(at, `フェーズ ${from} → ${rule.to}（${reason}）`);
+    }
+
+    clearTargets() {
+        this.targetVote.clear();
+        this.offTarget = null;
     }
 
     // 名前が一致し、同期の窓に入っている予定のうち、いまの秒に最も近いもの
@@ -672,7 +711,7 @@ export class TimelineEngine {
         for (let guard = 0; guard < 20; guard++) {
             const now = this.phaseTime(at);
             // HP が読めない時間は、このフェーズに入ってから数える（前のフェーズの分は数えない）。確かめ待ちの値も読めたうちに入れる
-            const hpSeenAt = Math.max(this.lastHpAt ?? -Infinity, this.pendingHp?.at ?? -Infinity, this.phaseStartAt);
+            const hpSeenAt = Math.max(this.lastHpAt ?? -Infinity, this.pendingHp?.at ?? -Infinity, this.otherHpAt ?? -Infinity, this.phaseStartAt);
             const rule = this.findRule((w) => (w.time !== undefined && now >= w.time)
                 || (w.hpLost !== undefined && at - hpSeenAt >= w.hpLost * 1000));
             if (!rule) {

@@ -232,12 +232,21 @@ export async function readCountdown(detector, recognizer, source, rect) {
 }
 
 // HP の「99.0%」を数値にする。隣のアイコンが写り込んで末尾に文字が付くことがあるので、数字と % だけを拾う。
-// % は全角の「％」に読めることがある（2026-10-20 実測）
+// % は全角の「％」に読めることがある（2026-10-20 実測）。
+// 数字の途中からは拾わない（2026-11-12 実機:「1062%」を 62%、「5.0.6%」を 0.6% と読んでいた。読み違いは読めなかったことにする）
+const HP_PERCENT = /(?<![\d.])(\d{1,3}(?:\.\d)?)\s*[%％]/;
+
 export function parseHpPercent(text) {
-    const m = text.match(/(\d{1,3}(?:\.\d)?)\s*[%％]/);
+    const m = text.match(HP_PERCENT);
     if (!m) {
         return null;
     }
     const value = Number(m[1]);
     return value <= 100 ? value : null;
+}
+
+// HP の範囲で % の後ろに写っているターゲットの名前（「89.6%Aヴンプ・フタ」→「Aヴンプ・フタ」）。HP が読めなければ null
+export function parseHpTarget(text) {
+    const m = text.match(HP_PERCENT);
+    return m ? text.slice(m.index + m[0].length).trim() : null;
 }

@@ -1,6 +1,6 @@
 // 取り込んだ 1 フレームを範囲ごとに読み、タイムラインに渡す観測にまとめる（再生画面用）。
 // 読み方は試験ページの連続読み取り（lab.js の watchTick）と同じ。範囲は regions.js が画面の大きさごとに保存したもの。
-import { pickCandidate, pickCast, readCast, readCountdown, parseHpPercent } from './readers.js';
+import { pickCandidate, pickCast, readCast, readCountdown, parseHpPercent, parseHpTarget } from './readers.js';
 
 /**
  * 敵対リストの範囲の文字が、敵の名前でありうるか。数字と記号だけなら名前ではない（2026-10-26 の録画: 極永遠の闇の討伐後、
@@ -18,6 +18,7 @@ export function looksLikeEnemyName(text) {
  *   content?: {text:string, decided:string|null},
  *   countdown?: {seconds:number}|{started:true}|null,
  *   hp?: number|null,
+ *   hpTarget?: string|null,
  *   enmity?: boolean,
  *   casts: {source:'bar'|'list', text:string, decided:string|null}[],
  * }>} 範囲が無い・読まなかった項目は含めない
@@ -37,6 +38,7 @@ export async function readFrame(ocr, frame, regions, want) {
     if (regions.hp) {
         const text = (await ocr.recognizer.read(frame, regions.hp)).text;
         out.hp = parseHpPercent(text);
+        out.hpTarget = parseHpTarget(text); // ボスか雑魚かを見分けるのに使う（target-name.js）
         out.raw.hp = text;
     }
     if (regions.enmity) {
