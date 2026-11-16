@@ -620,6 +620,15 @@ export class TimelineEngine {
         this.log(at, `フェーズ ${from} → ${rule.to}（${reason}）`);
     }
 
+    /**
+     * ボスではない相手も含めて、最後に HP を読んだ時刻（読んでいなければ null）。「まだ敵の HP が見えているか」を見る判定に使う
+     * （暗転での討伐・クリア表示の確認・戦闘中の根拠。ボスの HP だけの lastHpAt にすると、討伐の直前に雑魚を殴っていたとき外れる）
+     */
+    get anyHpAt() {
+        const times = [this.lastHpAt, this.otherHpAt].filter((t) => t !== null);
+        return times.length > 0 ? Math.max(...times) : null;
+    }
+
     clearTargets() {
         this.targetVote.clear();
         this.offTarget = null;
@@ -697,7 +706,7 @@ export class TimelineEngine {
             // 画面が暗くなったら、最後のフェーズでなくても討伐（区間ごとに分岐のある極ウォーリア・オブ・ライトなどで、
             // 最後以外の区間で倒したとき）。HP が低いときの全滅も暗くなるが、どちらでも戦闘は終わる
             const dimmed = this.lastDimAt !== null && this.lastDimAt >= this.enmityOffSince - DIM_KILL_WINDOW_MS
-                && this.lastHpAt !== null && this.lastDimAt <= this.lastHpAt + DIM_AFTER_HP_MS;
+                && this.anyHpAt !== null && this.lastDimAt <= this.anyHpAt + DIM_AFTER_HP_MS;
             if (this.phase !== null && dimmed && killHp !== null && killHp <= KILL_HP) {
                 this.end(at, `HP ${this.hp}% の後に敵対リストが消え、画面が暗くなった。討伐`);
                 return;

@@ -152,3 +152,23 @@ test('ボスが 2% のまま雑魚の HP を読めている間は、敵対リス
     }
     assert.equal(e.status(T(17.5)).state, 'ended'); // HP も読めなくなってから 3 秒（これまでと同じ）
 });
+
+test('討伐の直前に雑魚を殴っていても、暗転での討伐は成り立つ（最後ではないフェーズ）', () => {
+    const e = new TimelineEngine({ format: 'castline/1', phases: [
+        { id: 'p1', entries: [], next: [{ to: 'p2', when: { cast: '移行技' } }] },
+        { id: 'p2', entries: [] },
+    ] }, { hasEnmity: true });
+    e.enmity(T(-10), false);
+    for (let s = 0; s <= 15; s += 0.5) {
+        e.enmity(T(s), true);
+        e.hpPercent(T(s), 4 - s / 10, BOSS_READS[Math.round(s * 2) % BOSS_READS.length]);
+    }
+    for (let s = 15.5; s <= 23; s += 0.5) {
+        e.enmity(T(s), true);
+        e.hpPercent(T(s), 60, TORCHER_READS[Math.round(s * 2) % TORCHER_READS.length]); // ボスの HP を最後に読んでから 8 秒
+    }
+    assert.ok(e.hp <= 3);
+    e.enmity(T(23.5), false);
+    e.dim(T(23.5), true);
+    assert.equal(e.status(T(23.5)).state, 'ended');
+});

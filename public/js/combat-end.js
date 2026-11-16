@@ -2,8 +2,8 @@
 import { killSuspected } from './cast-recorder.js';
 export function needsKillConfirmation(engine, at, hasContentRegion) {
     return Boolean(hasContentRegion && !engine.enmityShown && engine.phase && (engine.phase.next ?? []).length === 0
-        && engine.lastHpAt !== null && engine.enmityOffSince !== null
-        && engine.lastHpAt >= engine.enmityOffSince - 5000 && killSuspected(engine, at));
+        && engine.anyHpAt !== null && engine.enmityOffSince !== null
+        && engine.anyHpAt >= engine.enmityOffSince - 5000 && killSuspected(engine, at));
 }
 
 // Restrict this to the centered completion banner, never arbitrary chat text.

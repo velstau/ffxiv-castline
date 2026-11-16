@@ -567,7 +567,7 @@ async function tick({ bitmap: frame, at }) {
         await resolveTimeline();
         renderTimelineStatus();
     }
-    const recentHp = engine?.lastHpAt !== null && engine?.lastHpAt !== undefined && at - engine.lastHpAt <= 3000;
+    const recentHp = engine?.anyHpAt !== null && engine?.anyHpAt !== undefined && at - engine.anyHpAt <= 3000;
     const recentCast = engine && [...engine.castSeenAt.values()].some((time) => at - time <= 5000);
     const combatEvidence = inCombat && (Number.isFinite(obs.hp) && obs.hp > 0
         || obs.casts.some((cast) => Boolean(cast.decided)) || recentHp || recentCast);
