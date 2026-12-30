@@ -7,7 +7,7 @@ declare(strict_types=1);
  *
  * 再生画面などが開発のホスト（public/js/dev-log.js の DEV_HOSTS）で開かれたとき、画面の記録と読み取った生の文字を
  * POST /ff14tools/castline/_devlog に送ってくるので、logs/日付/画面-セッション.log に追記する。
- * nginx の転送は開発の default.conf にだけ書く（本番と共用の vel.works.locations.conf には書かない）。
+ * nginx の転送は開発の default.conf にだけ書く（本番と共用の vel-forge.dev.locations.conf には書かない）。
  * このファイルは public の外にあるので、本番の nginx（public/ を静的に出すだけ）からは実行されない。
  *
  * 本文: {"session": "20261109-213015-ab12", "page": "player", "lines": ["21:30:15.123 …", …]}

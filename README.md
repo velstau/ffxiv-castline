@@ -7,7 +7,7 @@ FF14 のゲーム画面に表示された文字（コンテンツ名・カウン
 ブラウザの画面共有（`getDisplayMedia`）で取り込んだ画面だけを使う。
 
 - サーバー処理なしの静的なアプリ。取り込み・文字認識・再生はすべてブラウザ内で行い、画像はどこにも送らない
-- 配信: `https://vel.works/ff14tools/castline/`（nginx は `vel.works/_nginx/vel.works.locations.conf`）
+- 配信: `https://vel-forge.dev/ff14tools/castline/`（nginx は `vel-forge.dev/_nginx/vel-forge.dev.locations.conf`）
 - 開発: `https://192.168.11.100:8011/ff14tools/castline/`
 - **画面の取り込みと最前面の小窓（Document Picture-in-Picture）は https か localhost でしか動かない。**
   http の :8010 では画像ファイルを読むところまでしか使えないので、開発中は https の :8011 で開く
@@ -317,7 +317,7 @@ XML 1 つが 1 コンテンツ。読み込みは `public/js/timeline-xml.js`（`
 
 利用者が自分の FFLogs クライアントの ID と secret を入れ（client credentials。このブラウザの localStorage
 `castline.fflogs-keys` にだけ保存）、レポートの URL と戦闘を選ぶと XML を作る。通信はブラウザから
-`ja.fflogs.com` へ直接（トークンと API は vel.works・localhost からの通信を許可している。2026-10-20 確認）。
+`ja.fflogs.com` へ直接（トークンと API は vel-forge.dev・localhost からの通信を許可している。2026-10-20 確認）。
 運営者のキーは使わない。クエリの作りは partyscope（旧 logs2timeline）と同じ（`translate: true`、敵の詠唱は `hostilityType: Enemies`）。
 
 | ファイル | 役割 |
@@ -455,8 +455,8 @@ XML 1 つが 1 コンテンツ。読み込みは `public/js/timeline-xml.js`（`
 - 中身: 画面の記録欄と同じ行（時刻はミリ秒まで）＋ `[読取]` の行。`[読取]` は毎回の読み取りで、タイムラインの状態（idle・countdown・combat、開始できないときは「開始不可」）と、
   カウントダウン・HP・敵対リスト・詠唱で読んだ生の文字→判断と、画面の黒い点の割合（30% 以上のとき 10% 刻み）を 1 行にしたもの。前の行と同じ内容なら出さない。`[読取]` は画面の記録欄には出さない
 - 送り方: 2 秒ごとにまとめて `POST /ff14tools/castline/_devlog`、閉じるときは `sendBeacon`。送れない間はためて（2 万行まで）次に送り、最初の失敗だけ記録欄に出す
-- 受け口: `_devlog/receive.php`。nginx の転送は**開発の `default.conf`（:8010/:8011 の vel.works）にだけ**書いた（LAN・docker の内部からだけ受ける）。
-  本番と共用の `_nginx/vel.works.locations.conf` には書かない。PHP は `public/` の外なので、本番の nginx からは実行されない。`dev-log.js` は本番では何もしない
+- 受け口: `_devlog/receive.php`。nginx の転送は**開発の `default.conf`（:8010/:8011 の vel-forge.dev）にだけ**書いた（LAN・docker の内部からだけ受ける）。
+  本番と共用の `_nginx/vel-forge.dev.locations.conf` には書かない。PHP は `public/` の外なので、本番の nginx からは実行されない。`dev-log.js` は本番では何もしない
 - ログは消さないので、たまったら手で消す
 
 ## Hojoring 用タイムラインの文言を重ねる（運営者の手元の道具）
@@ -530,7 +530,7 @@ Laravel・React・Vue は追加していない。取り込み・OCR・同期・�
 - 依存の版は `_build/package.json` と lockfile に固定し、配信アセットは `public/vendor/tabler/` に同梱する。
 
 ```bash
-cd /var/docker/docker-shared/dev-server-php8/vel.works/ff14tools/castline
+cd /var/docker/docker-shared/dev-server-php8/vel-forge.dev/ff14tools/castline
 # 依存の復元（初回・更新時）
 docker run --rm -u 1000:1000 -e HOME=/tmp -v "$PWD":/w -w /w/_build node:24-alpine npm ci --ignore-scripts
 # HTML・CSS・アイコン変更後
@@ -539,7 +539,7 @@ docker run --rm -u 1000:1000 -e HOME=/tmp -v "$PWD":/w -w /w/_build node:24-alpi
 docker run --rm -u 1000:1000 -v "$PWD":/w -w /w node:24-alpine sh -c 'node --test tests/*.test.mjs'
 ```
 
-## 決まり（vel.works の FF14 関連）
+## 決まり（vel-forge.dev の FF14 関連）
 
 - 画面には、非公式であること・運営が外部ツールの使用を禁止していること（公式記事「FFXIV外部ツールの是非について」へのリンク）・ほかの外部ツールの利用を勧めないこと・© SQUARE ENIX を入れる。
   Castline 自体がゲーム中に使うツールなので、「外部ツールの利用を勧めるものではない」とだけ書くと矛盾する。
